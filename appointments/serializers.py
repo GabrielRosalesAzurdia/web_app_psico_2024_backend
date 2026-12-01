@@ -147,6 +147,14 @@ class AppointmentReadSerializer(AppointmentSerializer):
     patient = PatientSerializer()
     doctor = UserSerializer()
     attendance_status = serializers.SerializerMethodField()
+    # Issue #142: PENDIENTE / PAGADO, o null si la cita no tiene pago.
+    payment_status = serializers.SerializerMethodField()
+
+    def get_payment_status(self, obj):
+        # Sin pago, obj.payment lanza un error que hereda de AttributeError,
+        # asi que getattr con default devuelve None.
+        payment = getattr(obj, 'payment', None)
+        return payment.status if payment else None
 
     def get_attendance_status(self, obj):
         mapping = {

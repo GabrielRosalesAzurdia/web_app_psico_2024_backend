@@ -27,6 +27,7 @@ from express_appointment.models import ExpressAppointment
 from note.models import Note
 from patient.models import (CaseReassignment, ConsentTextVersion, Patient,
                             PatientConsent, PatientNote)
+from payments.models import Payment
 from profiles.models import Profile
 from psico_auth.permissions import set_staff_permissions
 
@@ -143,7 +144,7 @@ class Command(BaseCommand):
         # Orden por los PROTECT: primero lo que apunta a pacientes.
         users = get_user_model().objects.filter(profile__business=business)
         for model in (AuditLog, PatientConsent, CaseReassignment, PatientNote,
-                      ExpressAppointment, Appointment, SessionType, Activity, Note,
+                      ExpressAppointment, Payment, Appointment, SessionType, Activity, Note,
                       Patient, ConsentTextVersion):
             model.objects.filter(business=business).delete()
         users.delete()

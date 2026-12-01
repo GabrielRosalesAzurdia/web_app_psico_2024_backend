@@ -91,6 +91,7 @@ INSTALLED_APPS = [
     'note.apps.NoteConfig',
     'audit.apps.AuditConfig',
     'notifications.apps.NotificationsConfig',
+    'payments.apps.PaymentsConfig',
     'reports',
 
     'django.contrib.sites',

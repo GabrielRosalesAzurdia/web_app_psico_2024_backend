@@ -11,6 +11,7 @@ from appointments.views import (
     SessionTypeListCreateApiView,
     SessionTypeDetailApiView,
 )
+from payments.views import PaymentApiView
 
 urlpatterns = [
     path('',
@@ -37,6 +38,9 @@ urlpatterns = [
          name='appointment-reminders'),
     path('<int:pk>/',
          AppointmentRetrieveApiView.as_view(), name='appointment-detail'),
+    # Issue #142: pago de la cita.
+    path('<int:appointment_id>/payment/',
+         PaymentApiView.as_view(), name='appointment-payment'),
     path('today/',
          AppointmentTodayApiView.as_view(),
          name='appointment-today'),

@@ -73,6 +73,16 @@ class AppointmentCreateApiView(BusinessScopedMixin, ListCreateAPIView):
         if date_to:
             queryset = queryset.filter(date__lte=date_to)
 
+        # Issue #142: ?paymentStatus=PENDIENTE | PAGADO | SIN_PAGO (sin
+        # pago registrado). select_related evita una consulta por cita al
+        # devolver el paymentStatus de cada una.
+        payment_status = self.request.query_params.get('payment_status')
+        if payment_status == 'SIN_PAGO':
+            queryset = queryset.filter(payment__isnull=True)
+        elif payment_status:
+            queryset = queryset.filter(payment__status=payment_status)
+        queryset = queryset.select_related('payment')
+
         order = self.request.query_params.get('order', 'desc')
         if order == 'asc':
             queryset = queryset.order_by('date')
