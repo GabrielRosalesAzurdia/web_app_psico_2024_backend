@@ -91,7 +91,9 @@ class AppointmentCreateApiView(BusinessScopedMixin, ListCreateAPIView):
             'date': request.data.get('date'),
             'status': request.data.get('status'),
             'place': request.data.get('place'),
-            'notes': request.data.get("notes") or ""
+            'notes': request.data.get("notes") or "",
+            # Issue #143: el precio NO se lee del body, lo copia el serializer.
+            'session_type': request.data.get('session_type'),
         })
 
         serializer.is_valid(raise_exception=True)

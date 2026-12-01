@@ -59,6 +59,19 @@ class Appointment(BusinessOwnedModel):
     notes = EncryptedTextField(blank=True, default='')
     
 
+    # Issue #143: tipo de sesion y el precio que tenia el dia que se agendo.
+    # El precio se COPIA a la cita (no se lee de session_type cada vez):
+    # si despues el negocio sube la tarifa, las citas anteriores no cambian.
+    session_type = models.ForeignKey(
+        SessionType,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='appointments',
+    )
+    price = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True)
+
     # created_by = models.ForeignKey(
     #     get_user_model(),
     #     on_delete=models.PROTECT,

@@ -62,6 +62,7 @@ class AppointmentSerializer(BusinessScopedSerializerMixin, serializers.ModelSeri
     business_scoped_fields = {
         'patient': 'business',
         'doctor': 'profile__business',
+        'session_type': 'business',
     }
 
     # created_by = serializers.HiddenField(
@@ -81,8 +82,9 @@ class AppointmentSerializer(BusinessScopedSerializerMixin, serializers.ModelSeri
     class Meta:
         model = Appointment
         fields = '__all__'
-        # Solo lo marca el paciente desde su link (#144), no el personal.
-        read_only_fields = ['confirmed_at']
+        # confirmed_at lo marca el paciente desde su link (#144) y price lo
+        # copia el servidor de la tarifa (#143): el frontend no los manda.
+        read_only_fields = ['confirmed_at', 'price']
 
     def _current(self, data, field):
         if field in data:
@@ -121,6 +123,18 @@ class AppointmentSerializer(BusinessScopedSerializerMixin, serializers.ModelSeri
                 raise serializers.ValidationError(
                     {"hour": "El psicologo ya tiene una cita en ese horario."}
                 )
+
+        # Issue #143: al elegir (o cambiar) el tipo de sesion, la cita copia
+        # el precio vigente en ese momento. Si en una edicion no se toca el
+        # tipo, el precio guardado se queda igual aunque la tarifa ya cambio.
+        if 'session_type' in data:
+            session_type = data['session_type']
+            changed = self.instance is None or session_type != self.instance.session_type
+            if changed:
+                if session_type is not None and not session_type.is_active:
+                    raise serializers.ValidationError(
+                        {"session_type": "Este tipo de sesion esta desactivado."})
+                data['price'] = session_type.price if session_type else None
 
         # Issue #145: si se cambia la fecha o la hora, la confirmacion del
         # paciente era para el horario anterior: se borra para que vuelva
