@@ -12,6 +12,7 @@ from appointments.views import (
     SessionTypeDetailApiView,
 )
 from payments.views import (
+    AppointmentLinkApiView,
     PaymentApiView,
     PaymentReceiptImageApiView,
     PaymentReceiptListApiView,
@@ -49,6 +50,9 @@ urlpatterns = [
          PaymentReceiptListApiView.as_view(), name='appointment-payment-receipts'),
     path('<int:appointment_id>/payment/receipts/<int:receipt_id>/',
          PaymentReceiptImageApiView.as_view(), name='appointment-payment-receipt-image'),
+    # Issue #144: link para el paciente (boton "Generar mensaje").
+    path('<int:appointment_id>/link/',
+         AppointmentLinkApiView.as_view(), name='appointment-link'),
     path('today/',
          AppointmentTodayApiView.as_view(),
          name='appointment-today'),

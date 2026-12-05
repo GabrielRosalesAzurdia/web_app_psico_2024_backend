@@ -1,6 +1,9 @@
+from datetime import timedelta
+
 from django.db import transaction
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
 from rest_framework.permissions import IsAuthenticated
@@ -11,8 +14,10 @@ from rest_framework.views import APIView
 from appointments.models import Appointment
 from audit.models import AuditLog
 from business.mixins import BusinessScopedMixin
-from payments.models import BankAccount, Payment, PaymentReceipt
+from payments.models import AppointmentLink, BankAccount, Payment, PaymentReceipt
 from payments.serializers import (
+    AppointmentLinkRequestSerializer,
+    AppointmentLinkSerializer,
     BankAccountSerializer,
     PaymentReceiptSerializer,
     PaymentReceiptUploadSerializer,
@@ -160,3 +165,41 @@ class BankAccountDetailApiView(BusinessScopedMixin, RetrieveUpdateDestroyAPIView
     def perform_destroy(self, instance):
         instance.is_active = False
         instance.save()
+
+
+class AppointmentLinkApiView(BusinessScopedMixin, APIView):
+    # Issue #144 (#157): POST /api/v1/appointment/<appointment_id>/link/
+    # Boton "Generar mensaje" (casilla de citas). Si la cita ya tiene un
+    # link que sirve, devuelve EL MISMO (200) para no romper el que el
+    # paciente ya tiene en WhatsApp. Con {"regenerate": true}, o si el
+    # anterior ya no sirve (ej. cambiaron el paciente), apaga el anterior y
+    # crea uno nuevo (201).
+    permission_classes = [IsAuthenticated, staff_permission('manage_appointments')]
+
+    def post(self, request, appointment_id):
+        options = AppointmentLinkRequestSerializer(data=request.data)
+        options.is_valid(raise_exception=True)
+
+        with transaction.atomic():
+            # Bloquea la cita: dos clics a la vez no crean dos links.
+            appointment = self.get_business_object(
+                Appointment.objects.select_for_update(), pk=appointment_id)
+            if not appointment.is_active or appointment.status == Appointment.StatusType.CANCELLED:
+                raise ValidationError({'appointment': (
+                    'La cita esta cancelada o desactivada: no se puede generar un link.')})
+            last_day = appointment.date + timedelta(days=AppointmentLink.VALID_DAYS_AFTER)
+            if timezone.localdate() > last_day:
+                raise ValidationError({'appointment': (
+                    f'La cita paso hace mas de {AppointmentLink.VALID_DAYS_AFTER} dias: '
+                    'ya no se puede generar un link.')})
+
+            current = appointment.links.filter(is_active=True).first()
+            if current and current.is_usable() and not options.validated_data['regenerate']:
+                return Response(AppointmentLinkSerializer(current).data)
+
+            appointment.links.filter(is_active=True).update(is_active=False)
+            link = AppointmentLink.objects.create(
+                business=self.business, appointment=appointment,
+                patient=appointment.patient, token=AppointmentLink.new_token(),
+                created_by=request.user)
+        return Response(AppointmentLinkSerializer(link).data, status=HTTP_201_CREATED)

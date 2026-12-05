@@ -1,12 +1,16 @@
+import secrets
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.storage import storages
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from appointments.models import Appointment
 from business.models import BusinessOwnedModel
 
 
@@ -128,3 +132,62 @@ class BankAccount(BusinessOwnedModel):
 
     def __str__(self):
         return f'{self.get_bank_display()} {self.number} ({self.holder})'
+
+
+class AppointmentLink(BusinessOwnedModel):
+    # Issue #144 (#157): link que la psicologa manda por WhatsApp para que
+    # el paciente, SIN cuenta, confirme su cita y reporte su pago.
+    # El token es la llave: aleatorio (secrets, 256 bits), imposible de
+    # adivinar y nunca el id de la cita. Se guarda tal cual para poder
+    # volver a mostrar el mismo link (el link no da datos clinicos).
+    # Queda atado a la cita, al paciente y al negocio: si a la cita le
+    # cambian el paciente, el link deja de servir.
+    VALID_DAYS_AFTER = 30  # sirve hasta 30 dias despues de la cita
+
+    appointment = models.ForeignKey(
+        'appointments.Appointment', on_delete=models.PROTECT, related_name='links')
+    patient = models.ForeignKey(
+        'patient.Patient', on_delete=models.PROTECT, related_name='+')
+    token = models.CharField(max_length=64, unique=True, editable=False)
+    # Al regenerar, el link anterior se apaga (no se borra: historial).
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        get_user_model(), null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            # A lo sumo un link activo por cita.
+            models.UniqueConstraint(
+                fields=['appointment'], condition=models.Q(is_active=True),
+                name='one_active_link_per_appointment',
+            ),
+        ]
+
+    @staticmethod
+    def new_token():
+        return secrets.token_urlsafe(32)
+
+    @property
+    def expires_on(self):
+        return self.appointment.date + timedelta(days=self.VALID_DAYS_AFTER)
+
+    def is_usable(self):
+        # Todas las razones por las que un link deja de servir. El
+        # endpoint publico responde el mismo 404 en cualquier caso, sin
+        # decir cual fue (no le da pistas a quien prueba links).
+        appointment = self.appointment
+        return (
+            self.is_active
+            and appointment.is_active
+            and appointment.status != Appointment.StatusType.CANCELLED
+            and appointment.patient_id == self.patient_id
+            and appointment.business_id == self.business_id
+            and self.business.is_active
+            and timezone.localdate() <= self.expires_on
+        )
+
+    def __str__(self):
+        return f'Link de la cita {self.appointment_id} ({"activo" if self.is_active else "apagado"})'

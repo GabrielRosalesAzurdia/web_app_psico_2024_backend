@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from business.permissions import get_user_business
-from payments.models import BankAccount, Payment, PaymentReceipt
+from payments.models import AppointmentLink, BankAccount, Payment, PaymentReceipt
 from payments.receipts import compress_receipt
 
 
@@ -118,3 +118,19 @@ class BankAccountSerializer(serializers.ModelSerializer):
         if qs.exists():
             raise serializers.ValidationError({'number': 'Esta cuenta ya esta registrada.'})
         return data
+
+
+class AppointmentLinkSerializer(serializers.ModelSerializer):
+    # Issue #144 (#157): lo que recibe el boton "Generar mensaje". El
+    # frontend arma la URL de la pagina publica con el token.
+    expires_on = serializers.DateField(read_only=True)
+
+    class Meta:
+        model = AppointmentLink
+        fields = ['token', 'expires_on', 'created_at']
+        read_only_fields = fields
+
+
+class AppointmentLinkRequestSerializer(serializers.Serializer):
+    # regenerate=true apaga el link anterior y crea uno nuevo.
+    regenerate = serializers.BooleanField(default=False)
