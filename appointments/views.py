@@ -3,12 +3,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 from django.contrib.auth import get_user_model
 from business.mixins import BusinessScopedMixin
-from psico_auth.permissions import staff_permission
-from appointments.models import Appointment
+from psico_auth.permissions import IsBusinessAdministratorOrReadOnly, staff_permission
+from appointments.models import Appointment, SessionType
 from appointments.serializers import (
     AppointmentReadSerializer,
     AppointmentSerializer,
     DoctorSerializer,
+    SessionTypeSerializer,
 )
 from django.utils.timezone import localdate
 from rest_framework.response import Response
@@ -72,6 +73,16 @@ class AppointmentCreateApiView(BusinessScopedMixin, ListCreateAPIView):
         if date_to:
             queryset = queryset.filter(date__lte=date_to)
 
+        # Issue #142: ?paymentStatus=PENDIENTE | PAGADO | SIN_PAGO (sin
+        # pago registrado). select_related evita una consulta por cita al
+        # devolver el paymentStatus de cada una.
+        payment_status = self.request.query_params.get('payment_status')
+        if payment_status == 'SIN_PAGO':
+            queryset = queryset.filter(payment__isnull=True)
+        elif payment_status:
+            queryset = queryset.filter(payment__status=payment_status)
+        queryset = queryset.select_related('payment')
+
         order = self.request.query_params.get('order', 'desc')
         if order == 'asc':
             queryset = queryset.order_by('date')
@@ -90,7 +101,9 @@ class AppointmentCreateApiView(BusinessScopedMixin, ListCreateAPIView):
             'date': request.data.get('date'),
             'status': request.data.get('status'),
             'place': request.data.get('place'),
-            'notes': request.data.get("notes") or ""
+            'notes': request.data.get("notes") or "",
+            # Issue #143: el precio NO se lee del body, lo copia el serializer.
+            'session_type': request.data.get('session_type'),
         })
 
         serializer.is_valid(raise_exception=True)
@@ -305,3 +318,31 @@ class AppointmentRemindersApiView(BusinessScopedMixin, ListAPIView):
                 proximas.append(cita.pk)
 
         return candidatas.filter(pk__in=proximas)
+
+class SessionTypeListCreateApiView(BusinessScopedMixin, ListCreateAPIView):
+    # Issue #143: GET  /api/v1/appointment/session-types/ -> tarifas del negocio
+    #             POST /api/v1/appointment/session-types/ -> nueva (solo admin)
+    # Por defecto solo las activas (las que se ofrecen al agendar);
+    # ?includeInactive=true tambien trae las desactivadas (pantalla del admin).
+    serializer_class = SessionTypeSerializer
+    permission_classes = [IsAuthenticated, IsBusinessAdministratorOrReadOnly]
+    pagination_class = None
+
+    def get_queryset(self):
+        queryset = SessionType.objects.all()
+        if self.request.query_params.get('include_inactive') != 'true':
+            queryset = queryset.filter(is_active=True)
+        return queryset
+
+
+class SessionTypeDetailApiView(BusinessScopedMixin, RetrieveUpdateDestroyAPIView):
+    # Issue #143: GET / PATCH / DELETE /api/v1/appointment/session-types/<pk>/
+    # Un tipo de otro negocio da 404 (lo filtra el mixin). DELETE no borra
+    # la fila, solo la desactiva: las citas viejas siguen apuntando a ella.
+    serializer_class = SessionTypeSerializer
+    permission_classes = [IsAuthenticated, IsBusinessAdministratorOrReadOnly]
+    queryset = SessionType.objects.all()
+
+    def perform_destroy(self, instance):
+        instance.is_active = False
+        instance.save()

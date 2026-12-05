@@ -90,6 +90,8 @@ INSTALLED_APPS = [
     'activity.apps.ActivityConfig',
     'note.apps.NoteConfig',
     'audit.apps.AuditConfig',
+    'notifications.apps.NotificationsConfig',
+    'payments.apps.PaymentsConfig',
     'reports',
 
     'django.contrib.sites',
@@ -193,6 +195,15 @@ if not DEBUG:
 # Media files
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+# Issue #142: comprobantes de pago. NO van en MEDIA_ROOT: urls.py sirve
+# media/ publico a cualquiera con el enlace. Van a una carpeta privada y
+# solo se ven por el endpoint con login. Al cambiar de hosting (el disco de
+# Render se borra en cada deploy) se cambia solo esto, por ejemplo a
+# django-storages con S3 / Cloudflare R2.
+RECEIPTS_STORAGE = {
+    'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    'OPTIONS': {'location': os.path.join(BASE_DIR, 'private_media')},
+}
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.0/ref/settings/#default-auto-field
 
@@ -216,6 +227,26 @@ REST_FRAMEWORK = {
     'COERCE_DECIMAL_TO_STRING': False,
     'JSON_UNDERSCOREIZE': {
         'no_underscore_before_number': True,
+    },
+    # Issue #144: cuantos proxies hay delante del servidor (Render: 1). DRF
+    # toma la IP real del encabezado X-Forwarded-For contando desde el
+    # final, asi nadie se salta el limite de intentos inventandolo. Si al
+    # cambiar de hosting hay otro proxy (ej. Cloudflare), subirlo a 2.
+    'NUM_PROXIES': int(os.environ.get('NUM_PROXIES', '1')),
+}
+
+# Issue #144: 'throttle' guarda los contadores del limite de intentos de
+# la pagina publica en una tabla de la base de datos (la crea
+# "manage.py createcachetable", en build.sh), compartida por todos los
+# procesos del servidor. 'default' queda igual que antes (memoria).
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+    },
+    'throttle': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'tulip_throttle_cache',
+        'OPTIONS': {'MAX_ENTRIES': 10000},
     },
 }
 

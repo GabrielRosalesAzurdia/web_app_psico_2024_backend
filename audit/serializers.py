@@ -13,4 +13,6 @@ class AuditLogSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_user_name(self, obj):
+        if obj.user is None:
+            return 'Paciente (link)'  # #144: lo hizo el paciente sin cuenta
         return obj.user.get_full_name() or obj.user.username

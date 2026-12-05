@@ -1,10 +1,39 @@
+from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models.functions import Lower
 from django.contrib.auth import get_user_model
 from django.utils.translation import gettext_lazy as _
 
 from appointments.schedule import TimeBlock
 from web_app_psico_2024_backend.encrypted_fields import EncryptedTextField
 from business.models import BusinessOwnedModel
+
+
+class SessionType(BusinessOwnedModel):
+    # Issue #143: tarifas de cada negocio por tipo de sesion (ej.
+    # "Individual" Q300, "Pareja" Q450). Solo el administrador del negocio
+    # las crea o cambia. No se borran: se desactivan, porque las citas
+    # viejas siguen apuntando a su tipo de sesion.
+    name = models.CharField(max_length=100)
+    price = models.DecimalField(
+        max_digits=10, decimal_places=2, validators=[MinValueValidator(0)])
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+        constraints = [
+            # Nombre unico dentro del negocio (sin importar mayus/minus).
+            models.UniqueConstraint(
+                'business',
+                Lower('name'),
+                name='unique_session_type_name_per_business',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.name} (Q{self.price})'
+
 
 class Appointment(BusinessOwnedModel):
 
@@ -29,6 +58,19 @@ class Appointment(BusinessOwnedModel):
     )
     notes = EncryptedTextField(blank=True, default='')
     
+
+    # Issue #143: tipo de sesion y el precio que tenia el dia que se agendo.
+    # El precio se COPIA a la cita (no se lee de session_type cada vez):
+    # si despues el negocio sube la tarifa, las citas anteriores no cambian.
+    session_type = models.ForeignKey(
+        SessionType,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='appointments',
+    )
+    price = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True)
 
     # created_by = models.ForeignKey(
     #     get_user_model(),
@@ -62,6 +104,12 @@ class Appointment(BusinessOwnedModel):
     # cumplida/pendiente/cancelada), que sigue siendo un estado que el
     # psicologo elige activamente sobre una cita vigente.
     is_active = models.BooleanField(default=True)
+
+    # Issue #145: cuando el paciente confirmo la cita desde su link (#144).
+    # Es un campo aparte y no un valor mas de "status" porque status dice si
+    # asistio: una cita confirmada sigue PENDING hasta que se marca cumplida
+    # o no cumplida, y asi sigue en pendientes, recordatorios y reportes.
+    confirmed_at = models.DateTimeField(null=True, blank=True)
 
     def save(self, *args, **kwargs):
         # RNF-07: cada vez que se guarda una cita (crearla, marcar asistencia,

@@ -20,6 +20,7 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib.staticfiles.urls import staticfiles_urlpatterns
 from appointments.views import DashboardTodayApiView,DashboardMonthlyProgressApiView
+from payments.public_views import PublicPaymentLinkApiView
 
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
@@ -37,6 +38,10 @@ urlpatterns = [
     path('api/v1/note/', include('note.urls')),
     path('api/v1/reports/', include('reports.urls')),
     path('api/v1/audit/', include('audit.urls')),
+    path('api/v1/notifications/', include('notifications.urls')),
+    path('api/v1/payments/', include('payments.urls')),
+    # Issue #144: pagina publica del paciente (SIN login, con limite de intentos).
+    path('api/v1/public/pay/<str:token>/', PublicPaymentLinkApiView.as_view(), name='public-pay'),
     path('api/v1/schema/', SpectacularAPIView.as_view(), name='schema'),
     path('api/v1/docs/',
          SpectacularSwaggerView.as_view(url_name='schema'),
