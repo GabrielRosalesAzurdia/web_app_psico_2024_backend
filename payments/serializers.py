@@ -1,4 +1,5 @@
 import re
+from decimal import Decimal
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
@@ -7,6 +8,16 @@ from rest_framework import serializers
 from business.permissions import get_user_business
 from payments.models import AppointmentLink, BankAccount, Payment, PaymentReceipt
 from payments.receipts import compress_receipt
+
+
+
+def validate_receipt_image(value):
+    # Revisa y comprime el comprobante (payments/receipts.py); si no sirve,
+    # da un 400 con el motivo. Lo usan el personal y el link del paciente.
+    try:
+        return compress_receipt(value)
+    except DjangoValidationError as error:
+        raise serializers.ValidationError(error.messages)
 
 
 class PaymentSerializer(serializers.ModelSerializer):
@@ -22,8 +33,8 @@ class PaymentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Payment
         fields = ['id', 'appointment', 'method', 'timing', 'amount', 'status',
-                  'paid_at', 'bank', 'created_by', 'created_at', 'updated_at',
-                  'receipts_count']
+                  'paid_at', 'bank', 'reference', 'created_by', 'created_at',
+                  'updated_at', 'receipts_count']
         read_only_fields = ['appointment', 'created_by', 'created_at', 'updated_at']
 
     def _current(self, data, field):
@@ -42,9 +53,10 @@ class PaymentSerializer(serializers.ModelSerializer):
                     {'amount': 'La cita no tiene precio: indica el monto.'})
             data['amount'] = appointment.price
 
-        # Banco solo en transferencias.
+        # Banco y referencia solo en transferencias.
         if self._current(data, 'method') != Payment.Method.TRANSFERENCIA:
             data['bank'] = ''
+            data['reference'] = ''
 
         # Fecha de pago: al pasar a PAGADO, ahora (si no la mandan); al
         # volver a PENDIENTE se borra.
@@ -59,8 +71,7 @@ class PaymentSerializer(serializers.ModelSerializer):
         # antes del dia de la cita = ADELANTADO; ese dia o despues = DESPUES.
         if self.instance is None and 'timing' not in data:
             paid_day = timezone.localdate(data['paid_at']) if data['paid_at'] else timezone.localdate()
-            data['timing'] = (Payment.Timing.ADELANTADO if paid_day < appointment.date
-                              else Payment.Timing.DESPUES)
+            data['timing'] = Payment.deduce_timing(appointment, paid_day)
         return data
 
 
@@ -79,10 +90,7 @@ class PaymentReceiptUploadSerializer(serializers.Serializer):
     image = serializers.FileField()
 
     def validate_image(self, value):
-        try:
-            return compress_receipt(value)
-        except DjangoValidationError as error:
-            raise serializers.ValidationError(error.messages)
+        return validate_receipt_image(value)
 
 
 class BankAccountSerializer(serializers.ModelSerializer):
@@ -134,3 +142,53 @@ class AppointmentLinkSerializer(serializers.ModelSerializer):
 class AppointmentLinkRequestSerializer(serializers.Serializer):
     # regenerate=true apaga el link anterior y crea uno nuevo.
     regenerate = serializers.BooleanField(default=False)
+
+
+class PublicBankAccountSerializer(serializers.ModelSerializer):
+    # Issue #144 (#158): cuenta tal como la ve el paciente (sin id ni nada
+    # interno).
+    bank_name = serializers.CharField(source='get_bank_display')
+    account_type_name = serializers.CharField(source='get_account_type_display')
+
+    class Meta:
+        model = BankAccount
+        fields = ['bank', 'bank_name', 'account_type', 'account_type_name', 'number', 'holder']
+
+
+class PublicPaymentReportSerializer(serializers.Serializer):
+    # Issue #144 (#158): lo que manda el paciente desde su link. Solo
+    # efectivo o transferencia (tarjeta no, por ahora). La vista pasa el
+    # negocio del link en el context como 'business'.
+    method = serializers.ChoiceField(choices=[
+        (Payment.Method.EFECTIVO, Payment.Method.EFECTIVO.label),
+        (Payment.Method.TRANSFERENCIA, Payment.Method.TRANSFERENCIA.label),
+    ])
+    amount = serializers.DecimalField(
+        max_digits=10, decimal_places=2, min_value=Decimal('0.01'), required=False)
+    bank = serializers.ChoiceField(choices=Payment.Bank.choices, required=False, allow_blank=True)
+    reference = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    image = serializers.FileField(required=False)
+
+    def validate_image(self, value):
+        return validate_receipt_image(value)
+
+    def validate(self, data):
+        errors = {}
+        if data['method'] == Payment.Method.TRANSFERENCIA:
+            bank = data.get('bank')
+            if not bank:
+                errors['bank'] = 'Elige el banco al que transferiste.'
+            elif not BankAccount.objects.filter(
+                    business=self.context['business'], bank=bank, is_active=True).exists():
+                errors['bank'] = 'La clinica no tiene cuenta en ese banco.'
+            if not data.get('image'):
+                errors['image'] = 'Sube la foto del comprobante de la transferencia.'
+            data['reference'] = data.get('reference', '').strip()
+        else:
+            if data.get('image'):
+                errors['image'] = 'El comprobante solo se sube en transferencias.'
+            data['bank'] = ''
+            data['reference'] = ''
+        if errors:
+            raise serializers.ValidationError(errors)
+        return data

@@ -54,6 +54,9 @@ class Payment(BusinessOwnedModel):
         max_length=20, choices=Status.choices, default=Status.PENDIENTE)
     paid_at = models.DateTimeField(null=True, blank=True)
     bank = models.CharField(max_length=20, choices=Bank.choices, blank=True, default='')
+    # Numero de referencia de la transferencia (opcional): ayuda a la
+    # psicologa a encontrarla en su banco al verificar.
+    reference = models.CharField(max_length=50, blank=True, default='')
     # Quien lo registro desde Tulip; vacio si lo reporto el paciente (#144).
     created_by = models.ForeignKey(
         get_user_model(), null=True, blank=True,
@@ -63,6 +66,14 @@ class Payment(BusinessOwnedModel):
 
     class Meta:
         ordering = ['-created_at']
+
+    @staticmethod
+    def deduce_timing(appointment, paid_day):
+        # Pagado (o reportado) antes del dia de la cita = ADELANTADO; ese
+        # dia o despues = DESPUES.
+        if paid_day < appointment.date:
+            return Payment.Timing.ADELANTADO
+        return Payment.Timing.DESPUES
 
     def __str__(self):
         return f'{self.appointment} - Q{self.amount} ({self.status})'

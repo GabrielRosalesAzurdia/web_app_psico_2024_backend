@@ -228,6 +228,26 @@ REST_FRAMEWORK = {
     'JSON_UNDERSCOREIZE': {
         'no_underscore_before_number': True,
     },
+    # Issue #144: cuantos proxies hay delante del servidor (Render: 1). DRF
+    # toma la IP real del encabezado X-Forwarded-For contando desde el
+    # final, asi nadie se salta el limite de intentos inventandolo. Si al
+    # cambiar de hosting hay otro proxy (ej. Cloudflare), subirlo a 2.
+    'NUM_PROXIES': int(os.environ.get('NUM_PROXIES', '1')),
+}
+
+# Issue #144: 'throttle' guarda los contadores del limite de intentos de
+# la pagina publica en una tabla de la base de datos (la crea
+# "manage.py createcachetable", en build.sh), compartida por todos los
+# procesos del servidor. 'default' queda igual que antes (memoria).
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+    },
+    'throttle': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'tulip_throttle_cache',
+        'OPTIONS': {'MAX_ENTRIES': 10000},
+    },
 }
 
 REST_AUTH = {

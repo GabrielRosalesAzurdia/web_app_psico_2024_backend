@@ -17,8 +17,10 @@ class AuditLog(BusinessOwnedModel):
         UPDATE = 'UPDATE', _('Modificacion')
         EXPORT = 'EXPORT', _('Exportacion')
 
+    # Vacio = lo hizo el paciente desde su link publico (#144), sin cuenta.
     user = models.ForeignKey(
-        get_user_model(), related_name='+', on_delete=models.PROTECT)
+        get_user_model(), related_name='+', on_delete=models.PROTECT,
+        null=True, blank=True)
     action = models.CharField(max_length=20, choices=ActionTypes.choices)
     patient = models.ForeignKey(
         'patient.Patient', related_name='audit_logs', on_delete=models.PROTECT)
