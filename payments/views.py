@@ -2,6 +2,7 @@ from django.db import transaction
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.status import HTTP_201_CREATED
@@ -10,13 +11,14 @@ from rest_framework.views import APIView
 from appointments.models import Appointment
 from audit.models import AuditLog
 from business.mixins import BusinessScopedMixin
-from payments.models import Payment, PaymentReceipt
+from payments.models import BankAccount, Payment, PaymentReceipt
 from payments.serializers import (
+    BankAccountSerializer,
     PaymentReceiptSerializer,
     PaymentReceiptUploadSerializer,
     PaymentSerializer,
 )
-from psico_auth.permissions import staff_permission
+from psico_auth.permissions import IsBusinessAdministratorOrReadOnly, staff_permission
 
 
 class AppointmentPaymentMixin(BusinessScopedMixin):
@@ -129,3 +131,32 @@ class PaymentReceiptImageApiView(AppointmentPaymentMixin, APIView):
         # Dato privado: que el navegador ni proxies lo guarden en cache.
         response['Cache-Control'] = 'private, no-store'
         return response
+
+
+class BankAccountListCreateApiView(BusinessScopedMixin, ListCreateAPIView):
+    # Issue #144 (#159): GET  /api/v1/payments/bank-accounts/ -> cuentas del negocio
+    #                    POST /api/v1/payments/bank-accounts/ -> nueva (solo admin)
+    # Por defecto solo las activas (las que ve el paciente en su link);
+    # ?includeInactive=true tambien trae las desactivadas (pantalla del admin).
+    serializer_class = BankAccountSerializer
+    permission_classes = [IsAuthenticated, IsBusinessAdministratorOrReadOnly]
+    pagination_class = None
+
+    def get_queryset(self):
+        queryset = BankAccount.objects.all()
+        if self.request.query_params.get('include_inactive') != 'true':
+            queryset = queryset.filter(is_active=True)
+        return queryset
+
+
+class BankAccountDetailApiView(BusinessScopedMixin, RetrieveUpdateDestroyAPIView):
+    # Issue #144 (#159): GET / PATCH / DELETE /api/v1/payments/bank-accounts/<pk>/
+    # Cuenta de otro negocio -> 404 (lo filtra el mixin). DELETE no borra la
+    # fila, solo la desactiva: deja de mostrarse al paciente.
+    serializer_class = BankAccountSerializer
+    permission_classes = [IsAuthenticated, IsBusinessAdministratorOrReadOnly]
+    queryset = BankAccount.objects.all()
+
+    def perform_destroy(self, instance):
+        instance.is_active = False
+        instance.save()

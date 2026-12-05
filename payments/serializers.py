@@ -1,8 +1,11 @@
+import re
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from rest_framework import serializers
 
-from payments.models import Payment, PaymentReceipt
+from business.permissions import get_user_business
+from payments.models import BankAccount, Payment, PaymentReceipt
 from payments.receipts import compress_receipt
 
 
@@ -80,3 +83,38 @@ class PaymentReceiptUploadSerializer(serializers.Serializer):
             return compress_receipt(value)
         except DjangoValidationError as error:
             raise serializers.ValidationError(error.messages)
+
+
+class BankAccountSerializer(serializers.ModelSerializer):
+    # Issue #144 (#159): cuenta bancaria del negocio. El negocio lo pone la
+    # vista, nunca el body.
+    class Meta:
+        model = BankAccount
+        fields = ['id', 'bank', 'account_type', 'number', 'holder', 'is_active', 'created_at']
+        read_only_fields = ['created_at']
+
+    def validate_number(self, value):
+        value = value.strip()
+        if not re.fullmatch(r'[0-9][0-9 -]{2,28}[0-9]', value):
+            raise serializers.ValidationError(
+                'Escribe solo numeros (pueden ir separados por guiones o espacios).')
+        return value
+
+    def validate_holder(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError('Escribe el nombre del titular.')
+        return value
+
+    def validate(self, data):
+        # Misma cuenta dos veces en el negocio -> 400 claro (el
+        # UniqueConstraint del modelo es el respaldo).
+        bank = data.get('bank', getattr(self.instance, 'bank', None))
+        number = data.get('number', getattr(self.instance, 'number', None))
+        business = get_user_business(self.context['request'].user)
+        qs = BankAccount.objects.filter(business=business, bank=bank, number=number)
+        if self.instance is not None:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError({'number': 'Esta cuenta ya esta registrada.'})
+        return data

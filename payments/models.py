@@ -98,3 +98,33 @@ class PaymentReceipt(BusinessOwnedModel):
 
     def __str__(self):
         return f'Comprobante {self.pk} del pago {self.payment_id}'
+
+
+class BankAccount(BusinessOwnedModel):
+    # Issue #144 (#159): cuentas del negocio que ve el paciente en su link
+    # para transferir. Solo el administrador del negocio las maneja. No se
+    # borran, se desactivan (como las tarifas del #143).
+
+    class AccountType(models.TextChoices):
+        MONETARIA = 'MONETARIA', _('Monetaria')
+        AHORRO = 'AHORRO', _('Ahorro')
+
+    bank = models.CharField(max_length=20, choices=Payment.Bank.choices)
+    account_type = models.CharField(max_length=20, choices=AccountType.choices)
+    number = models.CharField(max_length=30)
+    holder = models.CharField(max_length=150)  # titular de la cuenta
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['bank', 'number']
+        constraints = [
+            # La misma cuenta no se registra dos veces en el negocio.
+            models.UniqueConstraint(
+                fields=['business', 'bank', 'number'],
+                name='unique_bank_account_per_business',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.get_bank_display()} {self.number} ({self.holder})'
