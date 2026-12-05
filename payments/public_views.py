@@ -96,6 +96,8 @@ class PublicPaymentLinkApiView(APIView):
 
             fields = {'method': data['method'], 'bank': data['bank'],
                       'reference': data['reference'], 'amount': amount}
+            # Como estaba antes, para saber si el efectivo es algo nuevo.
+            before = (payment.method, payment.amount) if payment else None
             if payment is None:
                 # created_by vacio = lo reporto el paciente. Queda PENDIENTE
                 # hasta que la psicologa lo verifique.
@@ -117,6 +119,13 @@ class PublicPaymentLinkApiView(APIView):
                 PaymentReceipt.objects.create(
                     business=link.business, payment=payment, image=image, uploaded_by=None)
                 Notification.for_appointment(appointment, Notification.Kind.PAYMENT_RECEIVED)
+            elif (payment.method == Payment.Method.EFECTIVO
+                  and before != (Payment.Method.EFECTIVO, payment.amount)):
+                # Efectivo no trae foto: se avisa si el pago es nuevo o
+                # cambio (antes era transferencia, o cambio el monto).
+                # Reenviar lo mismo no crea otro aviso.
+                Notification.for_appointment(
+                    appointment, Notification.Kind.PAYMENT_REPORTED, amount=payment.amount)
 
             # Confirmar la cita (#145): campo aparte, NO cambia status.
             if appointment.confirmed_at is None:

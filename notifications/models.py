@@ -15,6 +15,8 @@ class Notification(BusinessOwnedModel):
         APPOINTMENT_CONFIRMED = 'APPOINTMENT_CONFIRMED', _('Cita confirmada por el paciente')
         PAYMENT_RECEIVED = 'PAYMENT_RECEIVED', _('Comprobante de pago recibido')
         PAYMENT_OVERDUE = 'PAYMENT_OVERDUE', _('Pago atrasado')
+        # Pago en efectivo reportado desde el link (no hay comprobante).
+        PAYMENT_REPORTED = 'PAYMENT_REPORTED', _('Pago reportado por el paciente')
 
     recipient = models.ForeignKey(
         get_user_model(), on_delete=models.CASCADE, related_name='notifications')
@@ -33,10 +35,10 @@ class Notification(BusinessOwnedModel):
         ordering = ['is_read', '-created_at', '-id']
 
     @classmethod
-    def for_appointment(cls, appointment, kind):
+    def for_appointment(cls, appointment, kind, amount=None):
         # Crea el aviso para la psicologa asignada a la cita, en el negocio
-        # de la cita. Lo usaran los endpoints publicos (#144) y la alerta
-        # de pagos atrasados (#146).
+        # de la cita. Lo usan los endpoints publicos (#144) y la alerta de
+        # pagos atrasados (#146). amount: solo para PAYMENT_REPORTED.
         patient = appointment.patient.name
         fecha = appointment.date.strftime('%d/%m/%Y')
         hora = appointment.hour.strftime('%H:%M')
@@ -44,6 +46,7 @@ class Notification(BusinessOwnedModel):
             cls.Kind.APPOINTMENT_CONFIRMED: f'{patient} confirmo su cita del {fecha} a las {hora}.',
             cls.Kind.PAYMENT_RECEIVED: f'{patient} envio el comprobante de pago de su cita del {fecha}.',
             cls.Kind.PAYMENT_OVERDUE: f'El pago de la cita de {patient} del {fecha} sigue pendiente.',
+            cls.Kind.PAYMENT_REPORTED: f'{patient} reporto pago en efectivo de Q{amount} para su cita del {fecha}.',
         }
         return cls.objects.create(
             business=appointment.business,
