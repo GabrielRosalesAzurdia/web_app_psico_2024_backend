@@ -11,7 +11,11 @@ from appointments.views import (
     SessionTypeListCreateApiView,
     SessionTypeDetailApiView,
 )
-from payments.views import PaymentApiView
+from payments.views import (
+    PaymentApiView,
+    PaymentReceiptImageApiView,
+    PaymentReceiptListApiView,
+)
 
 urlpatterns = [
     path('',
@@ -41,6 +45,10 @@ urlpatterns = [
     # Issue #142: pago de la cita.
     path('<int:appointment_id>/payment/',
          PaymentApiView.as_view(), name='appointment-payment'),
+    path('<int:appointment_id>/payment/receipts/',
+         PaymentReceiptListApiView.as_view(), name='appointment-payment-receipts'),
+    path('<int:appointment_id>/payment/receipts/<int:receipt_id>/',
+         PaymentReceiptImageApiView.as_view(), name='appointment-payment-receipt-image'),
     path('today/',
          AppointmentTodayApiView.as_view(),
          name='appointment-today'),

@@ -195,6 +195,15 @@ if not DEBUG:
 # Media files
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+# Issue #142: comprobantes de pago. NO van en MEDIA_ROOT: urls.py sirve
+# media/ publico a cualquiera con el enlace. Van a una carpeta privada y
+# solo se ven por el endpoint con login. Al cambiar de hosting (el disco de
+# Render se borra en cada deploy) se cambia solo esto, por ejemplo a
+# django-storages con S3 / Cloudflare R2.
+RECEIPTS_STORAGE = {
+    'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    'OPTIONS': {'location': os.path.join(BASE_DIR, 'private_media')},
+}
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.0/ref/settings/#default-auto-field
 

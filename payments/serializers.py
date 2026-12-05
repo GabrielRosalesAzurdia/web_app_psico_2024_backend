@@ -1,7 +1,9 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from rest_framework import serializers
 
-from payments.models import Payment
+from payments.models import Payment, PaymentReceipt
+from payments.receipts import compress_receipt
 
 
 class PaymentSerializer(serializers.ModelSerializer):
@@ -11,11 +13,14 @@ class PaymentSerializer(serializers.ModelSerializer):
     amount = serializers.DecimalField(
         max_digits=10, decimal_places=2, min_value=0, required=False)
     timing = serializers.ChoiceField(choices=Payment.Timing.choices, required=False)
+    # Cuantos comprobantes tiene (la lista esta en .../payment/receipts/).
+    receipts_count = serializers.IntegerField(source='receipts.count', read_only=True)
 
     class Meta:
         model = Payment
         fields = ['id', 'appointment', 'method', 'timing', 'amount', 'status',
-                  'paid_at', 'bank', 'created_by', 'created_at', 'updated_at']
+                  'paid_at', 'bank', 'created_by', 'created_at', 'updated_at',
+                  'receipts_count']
         read_only_fields = ['appointment', 'created_by', 'created_at', 'updated_at']
 
     def _current(self, data, field):
@@ -54,3 +59,24 @@ class PaymentSerializer(serializers.ModelSerializer):
             data['timing'] = (Payment.Timing.ADELANTADO if paid_day < appointment.date
                               else Payment.Timing.DESPUES)
         return data
+
+
+class PaymentReceiptSerializer(serializers.ModelSerializer):
+    # Issue #142: datos del comprobante, SIN la ruta del archivo. La imagen
+    # solo se ve por el endpoint con login (.../receipts/<id>/).
+    class Meta:
+        model = PaymentReceipt
+        fields = ['id', 'payment', 'uploaded_by', 'created_at']
+        read_only_fields = fields
+
+
+class PaymentReceiptUploadSerializer(serializers.Serializer):
+    # Issue #142: subida del comprobante (multipart, campo "image").
+    # FileField y no ImageField: la revision la hace compress_receipt.
+    image = serializers.FileField()
+
+    def validate_image(self, value):
+        try:
+            return compress_receipt(value)
+        except DjangoValidationError as error:
+            raise serializers.ValidationError(error.messages)

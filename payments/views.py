@@ -1,3 +1,6 @@
+from django.db import transaction
+from django.http import FileResponse
+from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -7,16 +10,18 @@ from rest_framework.views import APIView
 from appointments.models import Appointment
 from audit.models import AuditLog
 from business.mixins import BusinessScopedMixin
-from payments.models import Payment
-from payments.serializers import PaymentSerializer
+from payments.models import Payment, PaymentReceipt
+from payments.serializers import (
+    PaymentReceiptSerializer,
+    PaymentReceiptUploadSerializer,
+    PaymentSerializer,
+)
 from psico_auth.permissions import staff_permission
 
 
-class PaymentApiView(BusinessScopedMixin, APIView):
-    # Issue #142: GET / POST / PATCH /api/v1/appointment/<appointment_id>/payment/
-    # Ver el pago: cualquier cuenta del negocio. Registrarlo o cambiarlo:
-    # casilla de citas (manage_appointments). Cita de otro negocio -> 404.
-    permission_classes = [IsAuthenticated, staff_permission('manage_appointments', writes_only=True)]
+class AppointmentPaymentMixin(BusinessScopedMixin):
+    # Issue #142: lo comun de las vistas de pago. La cita sale de la URL y
+    # se busca solo en el negocio de la cuenta: cita de otro negocio -> 404.
 
     def get_appointment(self):
         return self.get_business_object(Appointment, pk=self.kwargs['appointment_id'])
@@ -33,6 +38,13 @@ class PaymentApiView(BusinessScopedMixin, APIView):
         AuditLog.objects.create(
             business=self.business, user=self.request.user,
             action=action, patient=appointment.patient)
+
+
+class PaymentApiView(AppointmentPaymentMixin, APIView):
+    # Issue #142: GET / POST / PATCH /api/v1/appointment/<appointment_id>/payment/
+    # Ver el pago: cualquier cuenta del negocio. Registrarlo o cambiarlo:
+    # casilla de citas (manage_appointments).
+    permission_classes = [IsAuthenticated, staff_permission('manage_appointments', writes_only=True)]
 
     def get(self, request, appointment_id):
         payment = self.get_payment(self.get_appointment())
@@ -58,3 +70,62 @@ class PaymentApiView(BusinessScopedMixin, APIView):
         serializer.save()
         self.audit(AuditLog.ActionTypes.UPDATE, appointment)
         return Response(serializer.data)
+
+
+class PaymentReceiptListApiView(AppointmentPaymentMixin, APIView):
+    # Issue #142: GET / POST /api/v1/appointment/<appointment_id>/payment/receipts/
+    # GET: lista de comprobantes del pago (cualquier cuenta del negocio).
+    # POST: sube uno nuevo (multipart, campo "image"; casilla de citas).
+    # No hay PUT ni DELETE: ningun comprobante se borra ni se reemplaza;
+    # si la foto esta mal se sube otra y queda el historial.
+    permission_classes = [IsAuthenticated, staff_permission('manage_appointments', writes_only=True)]
+
+    def get(self, request, appointment_id):
+        payment = self.get_payment(self.get_appointment())
+        return Response(PaymentReceiptSerializer(payment.receipts.all(), many=True).data)
+
+    def post(self, request, appointment_id):
+        appointment = self.get_appointment()
+        payment = self.get_payment(appointment)
+        # Revisa y comprime la imagen (payments/receipts.py).
+        serializer = PaymentReceiptUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        with transaction.atomic():
+            # Bloquea el pago para que dos subidas al mismo tiempo no pasen
+            # juntas el tope de comprobantes (en Postgres; SQLite lo ignora).
+            payment = Payment.objects.select_for_update().get(pk=payment.pk)
+            if payment.receipts.count() >= PaymentReceipt.MAX_PER_PAYMENT:
+                raise ValidationError({'image': (
+                    f'Este pago ya tiene {PaymentReceipt.MAX_PER_PAYMENT} comprobantes, '
+                    'que es el maximo.')})
+            receipt = PaymentReceipt.objects.create(
+                business=self.business, payment=payment,
+                image=serializer.validated_data['image'], uploaded_by=request.user)
+            self.audit(AuditLog.ActionTypes.CREATE, appointment)
+        return Response(PaymentReceiptSerializer(receipt).data, status=HTTP_201_CREATED)
+
+
+class PaymentReceiptImageApiView(AppointmentPaymentMixin, APIView):
+    # Issue #142: GET /api/v1/appointment/<appointment_id>/payment/receipts/<receipt_id>/
+    # Devuelve la imagen (JPEG). Solo cuentas del negocio del pago; para
+    # cualquier otro, 404. El frontend la pide con axios (responseType
+    # 'blob') porque lleva el token: no sirve un <img src> directo.
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, appointment_id, receipt_id):
+        payment = self.get_payment(self.get_appointment())
+        receipt = get_object_or_404(
+            PaymentReceipt, pk=receipt_id, payment=payment, business=self.business)
+        try:
+            image = receipt.image.open('rb')
+        except OSError:
+            # El registro existe pero el archivo ya no (ej. el disco de
+            # Render se borra en cada deploy). 404 claro en vez de un 500;
+            # el registro NO se borra: queda la constancia de que se subio.
+            raise NotFound('La imagen de este comprobante ya no está disponible.')
+        response = FileResponse(
+            image, content_type='image/jpeg', filename=f'comprobante-{receipt.pk}.jpg')
+        # Dato privado: que el navegador ni proxies lo guarden en cache.
+        response['Cache-Control'] = 'private, no-store'
+        return response

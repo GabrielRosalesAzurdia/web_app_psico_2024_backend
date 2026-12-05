@@ -1,4 +1,8 @@
+import uuid
+
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.files.storage import storages
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -58,3 +62,39 @@ class Payment(BusinessOwnedModel):
 
     def __str__(self):
         return f'{self.appointment} - Q{self.amount} ({self.status})'
+
+
+def receipt_upload_to(instance, filename):
+    # Nombre aleatorio: no se puede adivinar y no lleva el nombre del
+    # paciente ni el nombre original del archivo.
+    return f'receipts/{instance.business_id}/{uuid.uuid4().hex}.jpg'
+
+
+def receipt_storage():
+    # Donde se guardan los comprobantes: settings.RECEIPTS_STORAGE. Hoy una
+    # carpeta privada en el disco (NO media/, que es publica); al cambiar de
+    # hosting se cambia solo ese setting (ej. django-storages con S3/R2).
+    return storages.create_storage(settings.RECEIPTS_STORAGE)
+
+
+class PaymentReceipt(BusinessOwnedModel):
+    # Issue #142: comprobante (imagen) de un pago. Un pago puede tener
+    # varios: si suben una foto equivocada se sube otra y la anterior queda
+    # en el historial. Decision del equipo: NINGUN comprobante se borra (no
+    # hay endpoint para borrar y PROTECT impide borrarlo junto al pago).
+    # La imagen llega ya revisada y comprimida (payments/receipts.py).
+    MAX_PER_PAYMENT = 5  # tope para que nadie llene el disco subiendo fotos
+
+    payment = models.ForeignKey(Payment, on_delete=models.PROTECT, related_name='receipts')
+    image = models.ImageField(upload_to=receipt_upload_to, storage=receipt_storage)
+    # Quien lo subio desde Tulip; vacio si lo subio el paciente (#144).
+    uploaded_by = models.ForeignKey(
+        get_user_model(), null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at']
+
+    def __str__(self):
+        return f'Comprobante {self.pk} del pago {self.payment_id}'
